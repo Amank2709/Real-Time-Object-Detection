@@ -37,7 +37,7 @@ android {
         noCompress("tflite")
     }
 }
-val cameraxVersion = "1.3.4"
+val cameraxVersion = libs.versions.cameraView.get()
 
 dependencies {
 
@@ -53,9 +53,7 @@ dependencies {
     implementation("androidx.camera:camera-core:${cameraxVersion}")
     implementation("androidx.camera:camera-camera2:${cameraxVersion}")
     implementation("androidx.camera:camera-lifecycle:${cameraxVersion}")
-    implementation("androidx.camera:camera-view:${cameraxVersion}")
-    // TensorFlow Lite
     implementation("org.tensorflow:tensorflow-lite:2.14.0")
-    implementation("org.tensorflow:tensorflow-lite-support:0.4.4")
+    implementation("org.tensorflow:tensorflow-lite-gpu:2.14.0")
 
 }

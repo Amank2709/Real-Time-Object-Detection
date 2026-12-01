@@ -9,14 +9,15 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import com.aman.real_timeobjectdetectionapp.camera.CameraController
 import com.aman.real_timeobjectdetectionapp.ui.OverlayView
-import detection.YoloDetector
+import android.widget.Toast
+import android.widget.CheckBox
 
 class MainActivity : AppCompatActivity() {
 
     private lateinit var previewView: PreviewView
     private lateinit var overlayView: OverlayView
     private var cameraController: CameraController? = null
-    private lateinit var yoloDetector: YoloDetector
+    private lateinit var detectionSwitch: CheckBox
 
     private val requestPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { isGranted ->
@@ -32,6 +33,10 @@ class MainActivity : AppCompatActivity() {
         previewView = findViewById(R.id.previewView)
         overlayView = findViewById(R.id.overlayView)
 
+        detectionSwitch = findViewById(R.id.detectionSwitch)
+        detectionSwitch.setOnCheckedChangeListener { _, checked ->
+            cameraController?.setDetectionEnabled(checked)
+        }
         checkCameraPermission()
     }
 
@@ -49,17 +54,23 @@ class MainActivity : AppCompatActivity() {
 
     private fun onCameraPermissionGranted() {
 
-        yoloDetector = YoloDetector(this)
-        yoloDetector.loadModel("yolov8n.tflite")
-
         cameraController = CameraController(
             context = this,
             previewView = previewView,
             lifecycleOwner = this,
-            yoloDetector = yoloDetector,
-            overlayView = overlayView
+            overlayView = overlayView,
+            onDetectionError = {
+                detectionSwitch.isChecked = false
+                Toast.makeText(this, R.string.detection_error, Toast.LENGTH_LONG).show()
+            }
         )
 
+        cameraController?.setDetectionEnabled(detectionSwitch.isChecked)
         cameraController?.startCamera()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cameraController?.close()
     }
 }

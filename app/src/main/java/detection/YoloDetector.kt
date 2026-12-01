@@ -2,8 +2,13 @@ package detection
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.Color
 import android.util.Log
 import org.tensorflow.lite.Interpreter
+import org.tensorflow.lite.gpu.GpuDelegate
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -15,8 +20,8 @@ class YoloDetector(private val context: Context) {
     companion object {
         private const val TAG = "YoloDetector"
         private const val INPUT_SIZE = 640
-        private const val CONF_THRESHOLD = 0.35f
-        private const val IOU_THRESHOLD = 0.5f
+        private const val CONF_THRESHOLD = 0.45f
+        private const val IOU_THRESHOLD = 0.45f
 
         private val LABELS = arrayOf(
             "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck", "boat",
@@ -34,66 +39,64 @@ class YoloDetector(private val context: Context) {
     }
 
     private var interpreter: Interpreter? = null
+    private var gpuDelegate: GpuDelegate? = null
+
+    private val letterboxed = Bitmap.createBitmap(INPUT_SIZE, INPUT_SIZE, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(letterboxed)
+    private val target = Rect()
+    private val filter = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val pixels = IntArray(INPUT_SIZE * INPUT_SIZE)
+    private val inputBuffer = ByteBuffer.allocateDirect(pixels.size * 3 * Float.SIZE_BYTES)
+        .order(ByteOrder.nativeOrder())
+    private val output = Array(1) { Array(84) { FloatArray(8400) } }
 
     fun loadModel(modelName: String) {
         val model = loadModelFile(modelName)
-        interpreter = Interpreter(model)
-
-        val inputTensor = interpreter!!.getInputTensor(0)
-        val outputTensor = interpreter!!.getOutputTensor(0)
-        Log.d(TAG, "TFLite Interpreter initialized")
-        Log.d(TAG, "Input shape: ${inputTensor.shape().contentToString()}, dtype: ${inputTensor.dataType()}")
-        Log.d(TAG, "Output shape: ${outputTensor.shape().contentToString()}, dtype: ${outputTensor.dataType()}")
+        try {
+            val delegate = GpuDelegate()
+            gpuDelegate = delegate
+            interpreter = Interpreter(model, Interpreter.Options().addDelegate(delegate))
+            return
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "GPU initialization failed", e)
+        } catch (e: LinkageError) {
+            Log.w(TAG, "GPU library unavailable", e)
+        }
+        gpuDelegate?.close()
+        gpuDelegate = null
+        interpreter = Interpreter(model, Interpreter.Options().setNumThreads(2))
     }
 
     fun runInference(bitmap: Bitmap): List<Detection> {
-
         val results = mutableListOf<Detection>()
-        if (interpreter == null) return results
+        val imgW = bitmap.width
+        val imgH = bitmap.height
+        val scale = minOf(INPUT_SIZE.toFloat() / imgW, INPUT_SIZE.toFloat() / imgH)
+        val newW = (imgW * scale).toInt()
+        val newH = (imgH * scale).toInt()
+        val padLeft = (INPUT_SIZE - newW) / 2
+        val padTop = (INPUT_SIZE - newH) / 2
 
-        val resized = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
+        canvas.drawColor(Color.rgb(114, 114, 114))
+        target.set(padLeft, padTop, padLeft + newW, padTop + newH)
+        canvas.drawBitmap(bitmap, null, target, filter)
+        letterboxed.getPixels(pixels, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
 
-        val inputBuffer =
-            ByteBuffer.allocateDirect(1 * INPUT_SIZE * INPUT_SIZE * 3 * 4)
-        inputBuffer.order(ByteOrder.nativeOrder())
-
-        for (y in 0 until INPUT_SIZE) {
-            for (x in 0 until INPUT_SIZE) {
-                val px = resized.getPixel(x, y)
-
-                inputBuffer.putFloat(((px shr 16) and 0xFF) / 255f)
-                inputBuffer.putFloat(((px shr 8) and 0xFF) / 255f)
-                inputBuffer.putFloat((px and 0xFF) / 255f)
-            }
+        inputBuffer.clear()
+        for (px in pixels) {
+            inputBuffer.putFloat(((px shr 16) and 0xFF) / 255f)
+            inputBuffer.putFloat(((px shr 8) and 0xFF) / 255f)
+            inputBuffer.putFloat((px and 0xFF) / 255f)
         }
-
-        val output = Array(1) { Array(84) { FloatArray(8400) } }
-
-        interpreter?.run(inputBuffer, output)
-
-        // Debug: find max class score across all predictions
-        var maxScore = 0f
-        var maxIdx = 0
-        var maxCls = 0
-        for (i in 0 until 8400) {
-            for (c in 4 until 84) {
-                if (output[0][c][i] > maxScore) {
-                    maxScore = output[0][c][i]
-                    maxIdx = i
-                    maxCls = c - 4
-                }
-            }
-        }
-        Log.d(TAG, "Max class score: $maxScore, class: $maxCls, idx: $maxIdx, cx=${output[0][0][maxIdx]}, cy=${output[0][1][maxIdx]}, w=${output[0][2][maxIdx]}, h=${output[0][3][maxIdx]}")
+        inputBuffer.rewind()
+        checkNotNull(interpreter).run(inputBuffer, output)
 
         for (i in 0 until 8400) {
-
             var bestClass = -1
             var bestScore = 0f
 
             for (c in 4 until 84) {
                 val score = output[0][c][i]
-
                 if (score > bestScore) {
                     bestScore = score
                     bestClass = c - 4
@@ -101,17 +104,15 @@ class YoloDetector(private val context: Context) {
             }
 
             if (bestScore > CONF_THRESHOLD) {
-
                 val cx = output[0][0][i]
                 val cy = output[0][1][i]
                 val w = output[0][2][i]
                 val h = output[0][3][i]
 
-                // Coordinates are normalized (0-1), scale to model input size
-                val left = (cx - w / 2f) * INPUT_SIZE
-                val top = (cy - h / 2f) * INPUT_SIZE
-                val right = (cx + w / 2f) * INPUT_SIZE
-                val bottom = (cy + h / 2f) * INPUT_SIZE
+                val left = ((cx - w / 2f) * INPUT_SIZE - padLeft) / scale
+                val top = ((cy - h / 2f) * INPUT_SIZE - padTop) / scale
+                val right = ((cx + w / 2f) * INPUT_SIZE - padLeft) / scale
+                val bottom = ((cy + h / 2f) * INPUT_SIZE - padTop) / scale
 
                 val className = if (bestClass in LABELS.indices) LABELS[bestClass] else "class_$bestClass"
 
@@ -121,50 +122,19 @@ class YoloDetector(private val context: Context) {
             }
         }
 
-        Log.d(TAG, "Raw detections above threshold: ${results.size}")
-        val nmsResults = applyNms(results)
-        Log.d(TAG, "After NMS: ${nmsResults.size}")
-        return nmsResults
+        return suppressDuplicates(results, IOU_THRESHOLD)
     }
 
-    private fun applyNms(detections: List<Detection>): List<Detection> {
-        val sorted = detections.sortedByDescending { it.score }
-        val selected = mutableListOf<Detection>()
-        val active = BooleanArray(sorted.size) { true }
-
-        for (i in sorted.indices) {
-            if (!active[i]) continue
-            selected.add(sorted[i])
-            for (j in i + 1 until sorted.size) {
-                if (!active[j]) continue
-                if (iou(sorted[i], sorted[j]) > IOU_THRESHOLD) {
-                    active[j] = false
-                }
-            }
-        }
-        return selected
-    }
-
-    private fun iou(a: Detection, b: Detection): Float {
-        val x1 = maxOf(a.left, b.left)
-        val y1 = maxOf(a.top, b.top)
-        val x2 = minOf(a.right, b.right)
-        val y2 = minOf(a.bottom, b.bottom)
-        val intersection = maxOf(0f, x2 - x1) * maxOf(0f, y2 - y1)
-        val areaA = (a.right - a.left) * (a.bottom - a.top)
-        val areaB = (b.right - b.left) * (b.bottom - b.top)
-        val union = areaA + areaB - intersection
-        return if (union > 0f) intersection / union else 0f
+    fun close() {
+        interpreter?.close()
+        gpuDelegate?.close()
     }
 
     private fun loadModelFile(modelName: String): MappedByteBuffer {
-        val fileDescriptor = context.assets.openFd(modelName)
-        val inputStream = FileInputStream(fileDescriptor.fileDescriptor)
-        val fileChannel = inputStream.channel
-        return fileChannel.map(
-            FileChannel.MapMode.READ_ONLY,
-            fileDescriptor.startOffset,
-            fileDescriptor.declaredLength
-        )
+        return context.assets.openFd(modelName).use { asset ->
+            FileInputStream(asset.fileDescriptor).use { stream ->
+                stream.channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.declaredLength)
+            }
+        }
     }
 }

@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Real-Time Object Detection App</string>
+    <string name="live_detection">Live detection</string>
+    <string name="detection_error">Detection stopped. Toggle live detection to retry.</string>
 </resources>

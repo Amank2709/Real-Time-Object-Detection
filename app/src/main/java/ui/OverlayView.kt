@@ -32,24 +32,30 @@ class OverlayView @JvmOverloads constructor(
     }
 
     private var detections: List<Detection> = emptyList()
+    private var imageWidth: Int = 1
+    private var imageHeight: Int = 1
 
-    fun setDetections(list: List<Detection>) {
+    fun setDetections(list: List<Detection>, imgWidth: Int, imgHeight: Int) {
         detections = list
+        imageWidth = imgWidth
+        imageHeight = imgHeight
         invalidate()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
 
-        val scaleX = width / 640f
-        val scaleY = height / 640f
+        val viewW = width.toFloat()
+        val viewH = height.toFloat()
+        val scale = minOf(viewW / imageWidth, viewH / imageHeight)
+        val offsetX = (viewW - imageWidth * scale) / 2f
+        val offsetY = (viewH - imageHeight * scale) / 2f
 
         for (det in detections) {
-
-            val left = det.left * scaleX
-            val top = det.top * scaleY
-            val right = det.right * scaleX
-            val bottom = det.bottom * scaleY
+            val left = det.left * scale + offsetX
+            val top = det.top * scale + offsetY
+            val right = det.right * scale + offsetX
+            val bottom = det.bottom * scale + offsetY
 
             canvas.drawRect(left, top, right, bottom, boxPaint)
 
@@ -61,5 +67,4 @@ class OverlayView @JvmOverloads constructor(
             canvas.drawText(label, left + 4f, top - 4f, textPaint)
         }
     }
-
 }

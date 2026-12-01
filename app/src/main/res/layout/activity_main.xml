@@ -3,16 +3,39 @@
     xmlns:tools="http://schemas.android.com/tools"
     android:id="@+id/rootContainer"
     android:layout_width="match_parent"
-    android:layout_height="match_parent">
+    android:layout_height="match_parent"
+    android:background="#000000">
 
-    <androidx.camera.view.PreviewView
-        android:id="@+id/previewView"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent" />
-    <com.aman.real_timeobjectdetectionapp.ui.OverlayView
-        android:id="@+id/overlayView"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        tools:ignore="MissingClass" />
+        android:layout_margin="16dp">
+
+        <androidx.camera.view.PreviewView
+            android:id="@+id/previewView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent" />
+
+        <com.aman.real_timeobjectdetectionapp.ui.OverlayView
+            android:id="@+id/overlayView"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            tools:ignore="MissingClass" />
+
+        <CheckBox
+            android:id="@+id/detectionSwitch"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal|bottom"
+            android:layout_marginBottom="32dp"
+            android:background="#DD202020"
+            android:buttonTint="#FFFFFF"
+            android:checked="true"
+            android:minHeight="48dp"
+            android:paddingEnd="12dp"
+            android:text="@string/live_detection"
+            android:textColor="#FFFFFF" />
+
+    </FrameLayout>
 
 </FrameLayout>
